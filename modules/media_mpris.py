@@ -9,17 +9,23 @@ try:
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
     )
     HAS_WINRT = True
-except ImportError:
+except Exception:
     HAS_WINRT = False
 
 
-class MPRISController(QObject):
-    """Adapter Windows SMTC dengan antarmuka identik seperti MPRISController Linux."""
-    track_changed = pyqtSignal(dict)
+class MediaController(QObject):
+    """Adapter Windows SMTC dengan antarmuka identik seperti MediaController Linux."""
+    media_updated = pyqtSignal(dict)
 
     def __init__(self):
         super().__init__()
-        self._last_info = {}
+        self.active_player = "winrt_smtc" if HAS_WINRT else None
+        self.state = {
+            "playing": False,
+            "title": "Tidak ada media",
+            "artist": "",
+            "has_player": False,
+        }
         self._running = True
         self._session = None
         if HAS_WINRT:
@@ -31,10 +37,10 @@ class MPRISController(QObject):
         asyncio.set_event_loop(loop)
         while self._running:
             try:
-                info = loop.run_until_complete(self._fetch_session_info())
-                if info != self._last_info:
-                    self._last_info = info
-                    self.track_changed.emit(info)
+                new_state = loop.run_until_complete(self._fetch_session_info())
+                if new_state != self.state:
+                    self.state = new_state
+                    self.media_updated.emit(self.state)
             except Exception:
                 pass
             time.sleep(1.0)
@@ -44,16 +50,38 @@ class MPRISController(QObject):
         session = mgr.get_current_session()
         self._session = session
         if not session:
-            return {"status": "Stopped", "title": "", "artist": "", "art_url": ""}
+            return {
+                "playing": False,
+                "title": "Tidak ada media",
+                "artist": "",
+                "has_player": False,
+            }
         pb = session.get_playback_info()
-        status = "Playing" if pb and pb.playback_status == PlaybackStatus.PLAYING else "Paused"
+        is_playing = bool(pb and pb.playback_status == PlaybackStatus.PLAYING)
         props = await session.try_get_media_properties_async()
+        title = (getattr(props, "title", "") or "").strip() or "Unknown Track"
+        artist = (getattr(props, "artist", "") or "").strip()
         return {
-            "status": status,
-            "title": getattr(props, "title", "") or "",
-            "artist": getattr(props, "artist", "") or "",
-            "art_url": "",
+            "playing": is_playing,
+            "title": title,
+            "artist": artist,
+            "has_player": True,
         }
+
+    def poll_media(self):
+        if not HAS_WINRT:
+            return
+        def _once():
+            try:
+                loop = asyncio.new_event_loop()
+                new_state = loop.run_until_complete(self._fetch_session_info())
+                loop.close()
+                if new_state != self.state:
+                    self.state = new_state
+                    self.media_updated.emit(self.state)
+            except Exception:
+                pass
+        threading.Thread(target=_once, daemon=True).start()
 
     def _run_session_cmd(self, coro_fn):
         if not HAS_WINRT or not self._session:
@@ -63,6 +91,8 @@ class MPRISController(QObject):
                 loop = asyncio.new_event_loop()
                 loop.run_until_complete(coro_fn())
                 loop.close()
+                time.sleep(0.25)
+                self.poll_media()
             except Exception:
                 pass
         threading.Thread(target=_worker, daemon=True).start()
