@@ -154,12 +154,16 @@ def save_config(cfg: dict, notify: bool = True, preview_seconds: float = 2.5) ->
 
 
 def send_ipc_command(payload: dict) -> bool:
-    if not os.path.exists(SOCKET_PATH):
+    if not IS_WINDOWS and not os.path.exists(SOCKET_PATH):
         return False
     try:
-        with (socket.socket(socket.AF_INET, socket.SOCK_STREAM) if IS_WINDOWS else socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)) as client:
-            client.settimeout(0.35)
-            client.connect(("127.0.0.1", IPC_TCP_PORT)) if IS_WINDOWS else client.connect(SOCKET_PATH)
+        sock_family = socket.AF_INET if IS_WINDOWS else socket.AF_UNIX
+        with socket.socket(sock_family, socket.SOCK_STREAM) as client:
+            client.settimeout(0.5)
+            if IS_WINDOWS:
+                client.connect(("127.0.0.1", IPC_TCP_PORT))
+            else:
+                client.connect(SOCKET_PATH)
             client.sendall(json.dumps(payload).encode("utf-8"))
         return True
     except Exception:
@@ -175,7 +179,7 @@ class IPCServer(QObject):
 
     def start(self):
         self._running = True
-        if os.path.exists(SOCKET_PATH):
+        if not IS_WINDOWS and os.path.exists(SOCKET_PATH):
             try:
                 os.unlink(SOCKET_PATH)
             except Exception:
@@ -184,8 +188,13 @@ class IPCServer(QObject):
         thread.start()
 
     def _listen(self):
-        with (socket.socket(socket.AF_INET, socket.SOCK_STREAM) if IS_WINDOWS else socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)) as server:
-            server.bind(SOCKET_PATH)
+        sock_family = socket.AF_INET if IS_WINDOWS else socket.AF_UNIX
+        with socket.socket(sock_family, socket.SOCK_STREAM) as server:
+            if IS_WINDOWS:
+                server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                server.bind(("127.0.0.1", IPC_TCP_PORT))
+            else:
+                server.bind(SOCKET_PATH)
             server.listen(5)
             while self._running:
                 try:

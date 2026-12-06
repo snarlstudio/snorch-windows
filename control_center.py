@@ -2055,6 +2055,19 @@ class NotchControlCenter(QMainWindow):
             AUTOSTART_FILE.unlink(missing_ok=True)
 
     def _restart_notch(self):
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/F", "/IM", "Snorch.exe"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000
+            )
+            exe_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+            snorch_exe = exe_dir / "Snorch.exe"
+            if snorch_exe.exists():
+                subprocess.Popen([str(snorch_exe)], cwd=str(exe_dir), creationflags=0x08000000)
+            else:
+                subprocess.Popen([sys.executable, str(exe_dir / "notch_overlay.py")], cwd=str(exe_dir))
+            QTimer.singleShot(1200, self._check_ipc_alive)
+            return
         subprocess.run(["pkill", "-9", "-f", "notch_overlay.py"], stderr=subprocess.DEVNULL)
         subprocess.run(["pkill", "-9", "-x", "parec"], stderr=subprocess.DEVNULL)
         subprocess.Popen(
