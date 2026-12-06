@@ -1,0 +1,13 @@
+PyQt6
+psutil
+requests
+Pillow
+pycaw
+comtypes
+screen-brightness-control
+pyaudiowpatch
+numpy
+winrt-runtime
+winrt-Windows.Media.Control
+winrt-Windows.Foundation
+pyinstaller
